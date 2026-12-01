@@ -21,7 +21,7 @@ Let the admin turn jastip order details into reviewable item records, assign a s
 
 ## Tech Stack
 
-The current project uses Python, Starlette, and SQLite for admin sessions. Reuse existing parser and extractor modules where their contracts fit. The order storage and migration approach remain to be selected in the technical plan; preserve existing data and do not assume the Telegram Google Sheet has the new fields.
+The current project uses Python, Starlette, and SQLite for admin sessions. Reuse existing parser and extractor modules where their contracts fit. The order storage and migration approach remain to be selected in the technical plan; preserve existing data and do not assume imported spreadsheets have the new fields.
 
 ## Commands
 
@@ -35,7 +35,7 @@ See `DASHBOARD-SETUP.md` for local admin configuration. Additional commands will
 
 ## Project Structure
 
-Existing dashboard access is in `dashboard.py`; parsing and extraction are in `order_parser.py`, `order_service.py`, and `link_extractor.py`. Existing tests are in `tests/`. New storage, routes, views, and tests should have clear module boundaries, with exact paths determined in planning.
+Existing dashboard access is in `dashboard.py`; parsing and extraction are in `order_parser.py`, `dashboard_parser.py`, and `link_extractor.py`. Existing tests are in `tests/`. New storage, routes, views, and tests should have clear module boundaries, with exact paths determined in planning.
 
 ## Code Style
 

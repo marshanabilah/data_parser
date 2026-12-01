@@ -11,7 +11,7 @@ Implement `SPEC-admin-access.md`: one admin signs in and out, administrative ope
 
 ## Order and risks
 
-Design → login and protected access → logout and expiry → public boundary and documentation. Missing credentials must fail closed; direct requests must not bypass access checks. Keep the existing bot and tests working. Production deployment is outside this module.
+Design → login and protected access → logout and expiry → public boundary and documentation. Missing credentials must fail closed; direct requests must not bypass access checks. Keep dashboard behavior and tests working. Production deployment is outside this module.
 
 ## Open decisions
 

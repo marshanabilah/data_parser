@@ -6,7 +6,7 @@ Implement `SPEC-order-management.md` behind the existing admin login. An admin p
 
 ## Architecture and decisions
 
-- Preserve the existing Telegram flow. Reuse its parser and safe product fetcher where suitable, adapting their contracts for customer names, shop grouping, quantities, and required JPY prices rather than assuming the current one-link-per-draft model is sufficient.
+- Reuse the parser and safe product fetcher where suitable, adapting their contracts for customer names, shop grouping, quantities, and required JPY prices rather than assuming the current one-link-per-draft model is sufficient.
 - Use transactional SQLite tables for shop settings, order records, and product lines as a proposed local-first store. Assign IDs on confirmed save and use a unique confirmation token to prevent duplicate saves. The production host must provide durable storage; multi-instance hosting needs a shared transactional store.
 - Keep preview editable, validate all records again on the server at confirmation, and save a valid batch atomically. Never fetch unsafe URLs; preserve existing extraction safeguards. Missing product names or valid JPY prices require correction before saving.
 - Store each record's shipping fee independently of the shop suggestion. Blank is allowed. Persist admin-managed link rules and suggested fees, including initial shop settings from the spec.
@@ -26,7 +26,7 @@ Implement `SPEC-order-management.md` behind the existing admin login. An admin p
 - **Grouping ambiguity:** require the admin to review and correct groupings before confirmation; never silently combine records across dates or customers.
 - **Parsing failures and merchant restrictions:** retain manual correction and existing safe-fetch limits; do not fabricate prices.
 - **Duplicate saves:** use transactional confirmation and test retries and concurrent saves.
-- **Existing data:** do not import or alter the Telegram Google Sheet without authorization; document any future migration separately.
+- **Existing data:** do not import or alter existing Google Sheets without authorization; document any future migration separately.
 - **Access and privacy:** test direct unauthenticated requests and avoid logging private order content.
 
 ## Open design decisions

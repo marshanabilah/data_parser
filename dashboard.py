@@ -21,6 +21,7 @@ from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.routing import Route
 
 from dashboard_store import DashboardStore, valid_jpy
+from dashboard_env import load_dashboard_env
 from dashboard_orders import OrderRecord, ProductLine, STATUSES
 from dashboard_parser import parse_dashboard_order
 from dashboard_ui import page as render_page
@@ -538,4 +539,5 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
 
 
 def app_factory() -> Starlette:
+    load_dashboard_env()
     return create_app(os.environ.get("DASHBOARD_DB", "dashboard.sqlite3"), os.environ.get("ADMIN_PASSWORD_HASH", ""), os.environ.get("DASHBOARD_SECRET", ""), secure=os.environ.get("DASHBOARD_INSECURE_LOCAL") != "1")

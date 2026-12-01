@@ -1,6 +1,8 @@
 # Dashboard access: local setup
 
-Run `.venv/bin/python dashboard_setup.py` and enter a strong password twice. Set `ADMIN_PASSWORD_HASH` to the printed value and `DASHBOARD_SECRET` to a separately generated random secret of at least 32 characters. Keep both private and outside version control. Set `DASHBOARD_INSECURE_LOCAL=1` only for local HTTP testing.
+For a one-time local setup, run `.venv/bin/python dashboard_setup.py --write-env`. Enter an admin password twice and optionally an OpenRouter API key. This creates a private `.env` file with your password hash, a generated session secret, and the local HTTP setting. The app loads it automatically on startup. The command does not overwrite an existing `.env`; edit that file if you already have one. Environment variables already set in your shell take precedence over the file.
+
+Alternatively, run `.venv/bin/python dashboard_setup.py` to print a password hash, then set `ADMIN_PASSWORD_HASH` and a separately generated `DASHBOARD_SECRET` of at least 32 characters yourself. Set `DASHBOARD_INSECURE_LOCAL=1` only for local HTTP testing.
 
 Start with `.venv/bin/uvicorn dashboard:app_factory --factory --host 127.0.0.1 --port 8000`. Visit `/login` to sign in and `/admin` for the protected placeholder. The public page is `/`.
 
@@ -10,7 +12,7 @@ For older sheet data, export the `Orders` tab as CSV and use Import CSV. Review 
 
 The Orders page supports combined shop, status, missing-price, and date filters. During CSV import, optionally enter a year for dates written as day/month. The year is saved separately for filtering; original date text is not changed. A yearless or invalid date with no assigned year is excluded when a date filter is active. For an existing import, `set_import_year.py` can assign a year only to rows matching a supplied CSV; run it without `--apply` first and retain the backup created on apply.
 
-Use the rate control at the top right of an admin page to set or edit the saved IDR-per-JPY exchange rate. Calculator estimates `(item price × rate + Rp15,000) × quantity`. The item-cost subtotal is rounded to the nearest rupiah, with half a rupiah rounded up. The estimate excludes shipping and does not alter saved orders.
+Use the rate control at the top right of an admin page to set or edit the saved IDR-per-JPY exchange rate. Warehouse estimates add Rp8,000 per Mercari item or Rp15,000 per non-Mercari item and exclude shipping. The admin handcarry calculator adds the exact weight-based account charge, without a per-item fee. Estimates do not alter saved orders.
 
 To reset the password, generate a new hash and replace `ADMIN_PASSWORD_HASH`, then restart the application. Previous sessions become invalid. The SQLite session database defaults to `dashboard.sqlite3`; set `DASHBOARD_DB` to change its path.
 

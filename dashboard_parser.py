@@ -1,4 +1,4 @@
-"""Interpret a pasted collection without changing the Telegram parser contract."""
+"""Interpret a pasted order collection for the dashboard."""
 
 import json
 import re
