@@ -99,14 +99,25 @@ class DashboardStore:
         with self.connect() as db:
             return db.execute("SELECT name, rate, currency FROM handcarry_accounts ORDER BY name COLLATE NOCASE").fetchall()
 
-    def set_handcarry_account(self, name, rate, currency):
+    def set_handcarry_account(self, name, rate, currency, original_name=None):
         from pricing import parse_rate
         name = name.strip()
         if not name or len(name) > 100 or currency not in ("IDR", "JPY"):
             raise ValueError("Enter an account name and choose IDR or JPY.")
         rate = str(parse_rate(rate, maximum=1000000000))
         with self.connect() as db:
-            db.execute("INSERT INTO handcarry_accounts VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET rate=excluded.rate, currency=excluded.currency", (name, rate, currency))
+            try:
+                if original_name is None:
+                    db.execute("INSERT INTO handcarry_accounts VALUES (?, ?, ?)", (name, rate, currency))
+                elif not db.execute("UPDATE handcarry_accounts SET name = ?, rate = ?, currency = ? WHERE name = ?", (name, rate, currency, original_name)).rowcount:
+                    raise ValueError("This account no longer exists.")
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("An account with this name already exists.") from exc
+
+    def delete_handcarry_account(self, name):
+        with self.connect() as db:
+            if not db.execute("DELETE FROM handcarry_accounts WHERE name = ?", (name,)).rowcount:
+                raise ValueError("This account no longer exists.")
 
     def set_exchange_rate(self, rate):
         from pricing import parse_rate

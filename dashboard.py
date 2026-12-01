@@ -295,17 +295,31 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                 return HTMLResponse("Invalid request", status_code=403)
             try:
                 form = await get_form(request)
-                store.set_handcarry_account(form.get("name", [""])[0], form.get("rate", [""])[0], form.get("currency", [""])[0])
-                return RedirectResponse("/admin/handcarry-accounts?saved=1", status_code=303)
+                action = form.get("action", ["add"])[0]
+                if action == "delete":
+                    store.delete_handcarry_account(form.get("name", [""])[0])
+                elif action in ("add", "edit"):
+                    original = form.get("original_name", [""])[0] if action == "edit" else None
+                    store.set_handcarry_account(form.get("name", [""])[0], form.get("rate", [""])[0], form.get("currency", [""])[0], original)
+                else:
+                    raise ValueError("Invalid action.")
+                return RedirectResponse("/admin/handcarry-accounts?" + urlencode({"saved": action}), status_code=303)
             except ValueError as exc:
-                error = f"<p role='alert'>{html.escape(str(exc))}</p>"
+                error = f"<p role='alert' class='account-error'>{html.escape(str(exc))}</p>"
         def esc(value):
             return html.escape(str(value), quote=True)
-        records = "".join(f"<li>{esc(name)}: {esc(currency)} {esc(rate)} per kg</li>" for name, rate, currency in store.handcarry_accounts())
-        saved = "<p role='status'>Account rate saved.</p>" if request.query_params.get("saved") == "1" else ""
-        content = ("<h1>Handcarry accounts</h1><p>Add an account or enter its name again to update its rate.</p>" + saved + error
-                   + "<form method='post'><label>Account name <input name='name' maxlength='100' required></label><label>Rate per kg <input name='rate' type='number' min='0.0001' step='any' required></label><label>Currency <select name='currency'><option value='IDR'>IDR</option><option value='JPY'>JPY</option></select></label><button>Save account rate</button></form>"
-                   + (f"<h2>Saved accounts</h2><ul>{records}</ul>" if records else "<p>No accounts saved yet.</p>") + "<p><a href='/admin/calculator?mode=handcarry'>Back to handcarry calculator</a></p>")
+        records = []
+        for name, rate, currency in store.handcarry_accounts():
+            idr_selected = " selected" if currency == "IDR" else ""
+            jpy_selected = " selected" if currency == "JPY" else ""
+            records.append(f"<article class='account-record'><div class='account-summary'><div><h3>{esc(name)}</h3><p>{esc(currency)} {esc(rate)} <span>per kg</span></p></div><details><summary>Edit <span class='sr-only'>{esc(name)}</span></summary><form method='post' class='account-edit'><input type='hidden' name='action' value='edit'><input type='hidden' name='original_name' value='{esc(name)}'><label>Account name <input name='name' maxlength='100' value='{esc(name)}' required></label><label>Rate per kg <input name='rate' type='number' min='0.0001' step='any' value='{esc(rate)}' required></label><label>Currency <select name='currency'><option value='IDR'{idr_selected}>IDR</option><option value='JPY'{jpy_selected}>JPY</option></select></label><button>Save changes</button></form></details></div><form method='post' class='account-delete' onsubmit='return confirm(&quot;Delete this handcarry account?&quot;)'><input type='hidden' name='action' value='delete'><input type='hidden' name='name' value='{esc(name)}'><button aria-label='Delete {esc(name)}'>Delete</button></form></article>")
+        messages = {"add": "Account added.", "edit": "Changes saved.", "delete": "Account deleted."}
+        message = messages.get(request.query_params.get("saved", ""))
+        saved = f"<p class='save-notice' role='status'>{message}</p>" if message else ""
+        listing = "".join(records) if records else "<p class='empty-state'>No accounts saved yet. Add one above to use it in the calculator.</p>"
+        content = ("<span class='eyebrow'>Your handcarry rates</span><h1>Handcarry accounts</h1><p class='intro'>Keep your account rates in one place and choose one when calculating.</p>" + saved + error
+                   + "<h2>Add an account</h2><form method='post' class='account-add'><input type='hidden' name='action' value='add'><label>Account name <input name='name' maxlength='100' required></label><label>Rate per kg <input name='rate' type='number' min='0.0001' step='any' required></label><label>Currency <select name='currency'><option value='IDR'>IDR</option><option value='JPY'>JPY</option></select></label><button>Add account</button></form>"
+                   + f"<div class='account-heading'><h2>Saved accounts</h2><span>{len(records)} saved</span></div><div class='account-list'>{listing}</div>" + "<p><a href='/admin/calculator?mode=handcarry'>← Back to handcarry calculator</a></p>")
         return page(content, title="Handcarry accounts", active="calculator")
 
     async def exchange_rate(request: Request):

@@ -332,3 +332,21 @@ def test_public_warehouse_and_saved_handcarry_account(client):
     assert 'Handcarry charge' not in anonymous.text
     reopened.post('/login', data={'password': 'correct horse'}, headers=headers)
     assert 'Carrier' in reopened.get('/admin/handcarry-accounts').text
+
+
+def test_handcarry_account_edit_delete_and_duplicate_protection(client):
+    browser, _, _ = client
+    headers = {'origin': 'http://testserver'}
+    browser.post('/login', data={'password': 'correct horse'}, headers=headers)
+    browser.post('/admin/rate', data={'rate': '110'}, headers=headers)
+    browser.post('/admin/handcarry-accounts', data={'name': 'Carrier', 'rate': '2000', 'currency': 'JPY'}, headers=headers)
+    browser.post('/admin/handcarry-accounts', data={'name': 'Other', 'rate': '1000', 'currency': 'JPY'}, headers=headers)
+    duplicate = browser.post('/admin/handcarry-accounts', data={'action': 'edit', 'original_name': 'Carrier', 'name': 'Other', 'rate': '3000', 'currency': 'JPY'}, headers=headers)
+    assert 'already exists' in duplicate.text
+    assert 'Carrier' in browser.get('/admin/handcarry-accounts').text
+    browser.post('/admin/handcarry-accounts', data={'action': 'edit', 'original_name': 'Carrier', 'name': 'New Carrier', 'rate': '200000', 'currency': 'IDR'}, headers=headers)
+    result = browser.post('/admin/calculator', data={'mode': 'handcarry', 'price': '1000', 'quantity': '1', 'weight': '500', 'account': 'New Carrier'}, headers=headers)
+    assert 'Rp210.000' in result.text
+    browser.post('/admin/handcarry-accounts', data={'action': 'delete', 'name': 'New Carrier'}, headers=headers)
+    assert 'New Carrier' not in browser.get('/admin/calculator?mode=handcarry').text
+    assert browser.post('/admin/handcarry-accounts', data={'action': 'delete', 'name': 'Other'}, headers={'origin': 'https://evil.example'}).status_code == 403
