@@ -208,6 +208,23 @@ def test_imported_order_status_can_change_without_losing_original(client):
     assert "selected>Purchased" in browser.get("/admin/orders").text
 
 
+def test_legacy_warehouse_statuses_are_standardized_in_list_and_filters(client):
+    browser, _, _ = client
+    headers = {"origin": "http://testserver"}
+    csv_text = ("Date,Order No.,DN Line,Items,Link,Nominal,Arrived Date,Status,Box\n"
+                "26/2,77,Bela,Album,https://jp.mercari.com/a,600,,Arrived WH JP,\n"
+                "27/2,78,Ani,Card,https://jp.mercari.com/b,600,,Arrived WH INA,\n")
+    browser.post("/login", data={"password": "correct horse"}, headers=headers)
+    browser.post("/admin/import", data={"csv": csv_text, "confirm": "yes"}, headers=headers)
+    japan = browser.get("/admin/orders", params={"filter_status": "Arrived in Japan"}).text
+    assert "Album" in japan and "Card" not in japan
+    assert "Keep original: Arrived in Japan" in japan
+    assert "<dt>Original status</dt><dd>Arrived WH JP</dd>" in japan
+    indonesia = browser.get("/admin/orders", params={"filter_status": "Arrived in Indonesia"}).text
+    assert "Card" in indonesia and "Album" not in indonesia
+    assert "<dt>Original status</dt><dd>Arrived WH INA</dd>" in indonesia
+
+
 def test_review_can_create_shop_and_match_other_orders(client):
     browser, _, _ = client
     headers = {"origin": "http://testserver"}
@@ -231,6 +248,25 @@ def test_review_can_create_shop_and_match_other_orders(client):
     orders = browser.get("/admin/orders").text
     assert "<dialog id='order-57'" in orders
     assert "value='PayPay'" in orders
+
+
+def test_review_error_preserves_form_and_filters(client):
+    browser, _, _ = client
+    headers = {"origin": "http://testserver"}
+    csv_text = ("Date,Order No.,DN Line,Items,Link,Nominal,Arrived Date,Status,Box\n"
+                "26/2,57,Bela,Album,https://example.com/a,600,,Ordered,\n")
+    browser.post("/login", data={"password": "correct horse"}, headers=headers)
+    browser.post("/admin/import", data={"csv": csv_text, "confirm": "yes"}, headers=headers)
+    payload = {"kind": "imported", "id": "57", "shop": "New shop", "nominal": "700", "status": "Completed", "view": "review", "q": "Bela", "filter_status": "Ordered", "remember_domain": "yes"}
+    result = browser.post("/admin/orders", data=payload, headers=headers)
+    assert result.status_code == 400
+    assert "Choose whether it allows" in result.text
+    assert "value='New shop'" in result.text
+    assert "value='700'" in result.text
+    assert "selected>Completed" in result.text
+    assert "value='Bela'" in result.text
+    assert "value='Ordered' selected" in result.text
+    assert "showModal()" in result.text
 
 
 def test_unsafe_imported_link_is_not_clickable(client):

@@ -31,6 +31,11 @@ from pricing import calculate
 from product_urls import extract_product_urls, single_https_host
 
 SESSION_SECONDS = 8 * 60 * 60
+LEGACY_STATUSES = {"Arrived WH JP": "Arrived in Japan", "Arrived WH INA": "Arrived in Indonesia"}
+
+
+def standard_status(status):
+    return LEGACY_STATUSES.get(status, status)
 
 
 def product_link(value: str) -> str:
@@ -300,6 +305,9 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
     async def orders(request: Request):
         if not valid(request):
             return RedirectResponse("/login", status_code=303)
+        form = {}
+        save_error = ""
+        error_id = None
         if request.method == "POST":
             if not csrf(request):
                 return HTMLResponse("Invalid request", status_code=403)
@@ -312,20 +320,27 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                 if not updated:
                     raise ValueError("Unknown order")
             except (ValueError, KeyError) as exc:
-                message = str(exc) if isinstance(exc, ValueError) else "A required field is missing."
-                return page(f"<h1>Could not save this order</h1><p role='alert'>{html.escape(message)}</p><p><a href='/admin/orders?view=review'>Back to orders</a></p>", title="Save problem", active="orders", status_code=400)
-            params = {"saved": "1"}
-            if form.get("view", [""])[0] == "review":
-                params["view"] = "review"
-            if form.get("q", [""])[0].strip():
-                params["q"] = form["q"][0][:200]
-            for field in ("filter_shop", "filter_status", "filter_price", "date_from", "date_to"):
-                if form.get(field, [""])[0].strip():
-                    params[field] = form[field][0][:100]
-            return RedirectResponse("/admin/orders" + ("?" + urlencode(params) if params else ""), status_code=303)
-        query = request.query_params.get("q", "")[:200]
-        review_only = request.query_params.get("view") == "review"
-        filters = {key: request.query_params.get(key, "")[:100].strip() for key in ("filter_shop", "filter_status", "filter_price", "date_from", "date_to")}
+                save_error = str(exc) if isinstance(exc, ValueError) else "A required field is missing."
+                try:
+                    error_id = int(form.get("id", [""])[0])
+                except ValueError:
+                    pass
+            else:
+                params = {"saved": "1"}
+                if form.get("view", [""])[0] == "review":
+                    params["view"] = "review"
+                if form.get("q", [""])[0].strip():
+                    params["q"] = form["q"][0][:200]
+                for field in ("filter_shop", "filter_status", "filter_price", "date_from", "date_to"):
+                    if form.get(field, [""])[0].strip():
+                        params[field] = form[field][0][:100]
+                return RedirectResponse("/admin/orders?" + urlencode(params), status_code=303)
+        def view_value(key):
+            return form.get(key, [""])[0] if save_error else request.query_params.get(key, "")
+        query = view_value("q")[:200]
+        review_only = view_value("view") == "review"
+        filters = {key: view_value(key)[:100].strip() for key in ("filter_shop", "filter_status", "filter_price", "date_from", "date_to")}
+        filters["filter_status"] = standard_status(filters["filter_status"])
         filter_error = ""
         try:
             start = date.fromisoformat(filters["date_from"]) if filters["date_from"] else None
@@ -365,19 +380,30 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
             if review_only and not needs_review:
                 continue
             current_status = row.get('_current_status')
-            if not matches(shop, current_status or row['Status'], not valid_jpy(nominal), imported_date(row['Date'], row.get('_assumed_year'))):
+            display_status = standard_status(current_status or row['Status'])
+            if not matches(shop, display_status, not valid_jpy(nominal), imported_date(row['Date'], row.get('_assumed_year'))):
                 continue
+            failed = save_error and error_id == order_id and form.get("kind", [""])[0] == "imported"
+            if failed:
+                shop = form.get("shop", [""])[0]
+                nominal = form.get("nominal", [""])[0]
+                current_status = form.get("status", [""])[0] or None
             details = "".join(f"<div><dt>{esc(label)}</dt><dd>{product_links(row[key]) if key == 'Link' else esc(row[key]) or '—'}</dd></div>" for key, label in (("Order No.", "Original order number"), ("Date", "Date"), ("DN Line", "LINE name"), ("Items", "Item"), ("Link", "Product link"), ("Nominal", "Original price"), ("Arrived Date", "Arrived date"), ("Status", "Original status"), ("Box", "Box")))
             details += "".join(f"<div><dt>{esc(column['header'] or 'Extra column')}</dt><dd>{esc(column['value'])}</dd></div>" for column in row.get("Extra columns", []) if column["value"])
             price_note = "<p>Price missing or invalid.</p>" if not valid_jpy(nominal) else ""
             host = single_https_host(row['Link'])
-            remember = f"<label class='remember-domain'><input type='checkbox' name='remember_domain' value='yes' checked> Remember {esc(host)} for this shop and match other unassigned orders</label>" if host else ""
-            original_option = f"<option value='' selected>Keep original: {esc(row['Status']) or 'not set'}</option>" if not current_status else ""
+            checked = " checked" if not failed or form.get("remember_domain", [""])[0] == "yes" else ""
+            remember = f"<label class='remember-domain'><input type='checkbox' name='remember_domain' value='yes'{checked}> Remember {esc(host)} for this shop and match other unassigned orders</label>" if host else ""
+            original_option = f"<option value='' selected>Keep original: {esc(standard_status(row['Status'])) or 'not set'}</option>" if not current_status else ""
             status_options = original_option + "".join(f"<option{' selected' if state == current_status else ''}>{esc(state)}</option>" for state in STATUSES)
-            form = f"<button type='button' class='open-order' data-dialog='order-{order_id}'>Details &amp; review</button><dialog id='order-{order_id}' aria-labelledby='title-{order_id}'><div class='dialog-heading'><h2 id='title-{order_id}'>Item #{order_id}</h2><button type='button' class='close-order' aria-label='Close'>×</button></div><div class='order-details'><details class='original-values'><summary>View original sheet details</summary><dl class='sheet-values'>{details}</dl></details>{price_note}<form method='post'>{view_fields}<input type='hidden' name='kind' value='imported'><input type='hidden' name='id' value='{order_id}'><label>Shop <input name='shop' value='{esc(shop)}' list='known-shops'></label><label>If this shop is new, links per order <select name='new_rule'><option value=''>Choose for a new shop</option><option value='0'>One link</option><option value='1'>Multiple links</option></select></label>{remember}<label>Price (JPY) <input name='nominal' value='{esc(nominal)}'></label><label>Status <select name='status'>{status_options}</select></label><button>Save review</button></form></div></dialog>"
+            rule = form.get("new_rule", [""])[0] if failed else ""
+            one_selected = " selected" if rule == "0" else ""
+            multiple_selected = " selected" if rule == "1" else ""
+            error_markup = f"<p role='alert'>{esc(save_error)}</p>" if failed else ""
+            order_form = f"<button type='button' class='open-order' data-dialog='order-{order_id}'>Details &amp; review</button><dialog id='order-{order_id}' aria-labelledby='title-{order_id}'><div class='dialog-heading'><h2 id='title-{order_id}'>Item #{order_id}</h2><button type='button' class='close-order' aria-label='Close'>×</button></div><div class='order-details'>{error_markup}<details class='original-values'><summary>View original sheet details</summary><dl class='sheet-values'>{details}</dl></details>{price_note}<form method='post'>{view_fields}<input type='hidden' name='kind' value='imported'><input type='hidden' name='id' value='{order_id}'><label>Shop <input name='shop' value='{esc(shop)}' list='known-shops'></label><label>If this shop is new, links per order <select name='new_rule'><option value=''>Choose for a new shop</option><option value='0'{one_selected}>One link</option><option value='1'{multiple_selected}>Multiple links</option></select></label>{remember}<label>Price (JPY) <input name='nominal' value='{esc(nominal)}'></label><label>Status <select name='status'>{status_options}</select></label><button>Save review</button></form></div></dialog>"
             review_badge = "<span class='review-label'>Needs review</span><br>" if needs_review else ""
             price_flag = "<br><small>Price missing or invalid</small>" if not valid_jpy(nominal) else ""
-            result.append((order_id, f"<tr><td>#{order_id}</td><td>{esc(row['Date']) or '—'}</td><td>{esc(row['DN Line'])}</td><td>{esc(row['Items']) or '—'}</td><td class='link-cell'>{product_links(row['Link'])}</td><td>{review_badge}{esc(current_status or row['Status'])}{price_flag}</td><td>{form}</td></tr>"))
+            result.append((order_id, f"<tr><td>#{order_id}</td><td>{esc(row['Date']) or '—'}</td><td>{esc(row['DN Line'])}</td><td>{esc(row['Items']) or '—'}</td><td class='link-cell'>{product_links(row['Link'])}</td><td>{review_badge}{esc(display_status)}{price_flag}</td><td>{order_form}</td></tr>"))
         result.sort(key=lambda record: record[0], reverse=True)
         empty = "<div class='empty-state'>No matching orders yet. Try another search or add an order.</div>" if not result else ""
         applied = {key: value for key, value in filters.items() if value}
@@ -387,7 +413,7 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
         review_args = "?" + urlencode({"view": "review", **applied})
         tabs = f"<nav class='order-tabs' aria-label='Order views'><a href='/admin/orders{esc(search_args)}'{' aria-current=page' if not review_only else ''}>All orders</a><a href='/admin/orders{esc(review_args)}'{' aria-current=page' if review_only else ''}>Needs review <span class='review-count'>{review_count}</span></a></nav>"
         shop_names = sorted({shop for _, _, _, _, shop, _, _ in native if shop} | {shop for _, _, shop, _ in imported if shop}, key=str.casefold)
-        statuses = sorted({status for _, _, _, _, _, _, status in native if status} | {row.get('_current_status') or row['Status'] for _, row, _, _ in imported if row.get('_current_status') or row['Status']}, key=str.casefold)
+        statuses = sorted({status for _, _, _, _, _, _, status in native if status} | {standard_status(row.get('_current_status') or row['Status']) for _, row, _, _ in imported if row.get('_current_status') or row['Status']}, key=str.casefold)
         def options(values, selected):
             return "".join(f"<option value='{esc(value)}'{' selected' if value == selected else ''}>{esc(value)}</option>" for value in values)
         search_form = (f"<form class='order-filters' method='get'>{'<input type=hidden name=view value=review>' if review_only else ''}"
@@ -402,8 +428,12 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
         shop_options = "".join(f"<option value='{esc(name)}'></option>" for name, _, _ in store.shops())
         saved_message = "<p class='save-notice' role='status'>Saved successfully. The review count has been updated.</p>" if request.query_params.get("saved") == "1" else ""
         dialog_script = "<script>document.addEventListener('click', function(event) { const open = event.target.closest('[data-dialog]'); if (open) document.getElementById(open.dataset.dialog).showModal(); const close = event.target.closest('.close-order'); if (close) close.closest('dialog').close(); });</script>"
+        if save_error and error_id is not None and form.get("kind", [""])[0] == "imported":
+            dialog_script += f"<script>const failedDialog = document.getElementById('order-{error_id}'); if (failedDialog) failedDialog.showModal();</script>"
         error_message = f"<p role='alert'>{esc(filter_error)}</p>" if filter_error else ""
-        return page("<span class='eyebrow'>Track your items</span><h1>Orders</h1><p class='intro'>Find an order and update its journey. Needs review shows shops not yet in your shop settings.</p>" + saved_message + tabs + error_message + search_form + "<p class='hint'>Date filters exclude records without a valid date and year.</p>" + table + empty + f"<datalist id='known-shops'>{shop_options}</datalist>" + dialog_script, title="Orders", active="orders")
+        if save_error and (form.get("kind", [""])[0] != "imported" or not any(order_id == error_id for order_id, _ in result)):
+            error_message += f"<p role='alert'>{esc(save_error)}</p>"
+        return page("<span class='eyebrow'>Track your items</span><h1>Orders</h1><p class='intro'>Find an order and update its journey. Needs review shows shops not yet in your shop settings.</p>" + saved_message + tabs + error_message + search_form + "<p class='hint'>Date filters exclude records without a valid date and year.</p>" + table + empty + f"<datalist id='known-shops'>{shop_options}</datalist>" + dialog_script, title="Orders", active="orders", status_code=400 if save_error else 200)
 
     async def shops(request: Request):
         if not valid(request):
