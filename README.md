@@ -9,8 +9,14 @@ its setup and behavior are described below.
 The dashboard provides a single-admin login and order-management workflow.
 Admins can configure shops, paste an order for parsing, review and save records,
 search orders, and change statuses. Sessions expire after eight hours. The
-public page is a placeholder; customer item lookup and the JPY-to-IDR price
-estimator are not implemented. Payment verification is postponed.
+public warehouse estimator is available without an account. Customer item
+lookup is not implemented. Payment verification is postponed.
+
+The warehouse calculator uses the saved JPY-to-IDR rate and a fee per item:
+Rp8,000 for Mercari or Rp15,000 for other shops. Shipping is excluded. The
+admin calculator also supports handcarry estimates using the total weight in
+grams and an account rate per kilogram in IDR or JPY, without an item fee.
+Admins can save named handcarry account rates or enter a one-off rate.
 
 To try the dashboard locally, install the existing dependencies, then follow
 [DASHBOARD-SETUP.md](DASHBOARD-SETUP.md) to generate an admin password hash,

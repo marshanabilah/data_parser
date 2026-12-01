@@ -27,7 +27,7 @@ from dashboard_ui import page as render_page
 from link_extractor import PublicProductExtractor, ProductFetchError, UnsafeUrlError
 from order_parser import OrderParseError
 from order_filters import imported_date, within_dates
-from pricing import calculate
+from pricing import calculate, calculate_handcarry
 from product_urls import extract_product_urls, single_https_host
 
 SESSION_SECONDS = 8 * 60 * 60
@@ -93,7 +93,7 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
         return bool(origin and origin == str(request.base_url).rstrip("/"))
 
     async def public(request: Request):
-        return page("<h1>Something lovely is on its way.</h1><p>Customer order lookup and price estimates are coming soon.</p><a href='/login'>Admin sign in</a>", title="Welcome", public=True)
+        return page("<h1>Something lovely is on its way.</h1><p>Estimate your warehouse order in rupiah.</p><p><a class='button' href='/calculator'>Calculate an estimate</a></p><a href='/login'>Admin sign in</a>", title="Welcome", public=True)
 
     async def login(request: Request):
         if request.method == "POST":
@@ -218,39 +218,94 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
             message = str(exc) if str(exc) == "Check the shipping fee for the changed shop before saving." else "Invalid order. Return to the preview and check all fields."
             return page(f"<h1>Could not save this order</h1><p role='alert'>{html.escape(message)}</p><button type='button' onclick='history.back()'>Back to review</button>", title="Order problem", active="intake", status_code=400)
 
-    async def calculator(request: Request):
-        if not valid(request):
+    async def estimate(request: Request, public: bool):
+        if not public and not valid(request):
             return RedirectResponse("/login", status_code=303)
-        error = ""
-        result = ""
-        price = ""
-        quantity = "1"
+        error = result = ""
+        values = {"price": "", "quantity": "1", "shop_type": "non_mercari", "weight": "", "account": "", "account_rate": "", "currency": "IDR"}
+        mode = "warehouse" if public else request.query_params.get("mode", "warehouse")
         if request.method == "POST":
             if not csrf(request):
                 return HTMLResponse("Invalid request", status_code=403)
             try:
                 form = await get_form(request)
-                action = form.get("action", [""])[0]
-                if action != "calculate":
-                    raise ValueError("Invalid request.")
-                price = form.get("price", [""])[0].strip()
-                quantity = form.get("quantity", [""])[0].strip()
+                for key in values:
+                    values[key] = form.get(key, [values[key]])[0].strip()
+                mode = "warehouse" if public else form.get("mode", ["warehouse"])[0]
+                if mode not in ("warehouse", "handcarry"):
+                    raise ValueError("Choose a calculator.")
                 rate = store.exchange_rate()
                 if rate is None:
-                    raise ValueError("Set the exchange rate before calculating.")
-                items, fee, total = calculate(price, quantity, rate)
-                def rupiah(n):
-                    return f"Rp{n:,}".replace(",", ".")
-                result = f"<section aria-live='polite'><h2>Estimated total: {rupiah(total)}</h2><p>Item cost: {rupiah(items)} · Order fee: {rupiah(fee)} · Rate: Rp{html.escape(rate)} per ¥1</p><p>Shipping is not included.</p></section>"
+                    raise ValueError("Set the exchange rate before calculating." if not public else "The exchange rate has not been set yet. Please try again later.")
+                if mode == "warehouse":
+                    items, fee, total = calculate(values["price"], values["quantity"], rate, values["shop_type"])
+                    fee_label = "Order fee"
+                else:
+                    account_rate, currency = values["account_rate"], values["currency"]
+                    if values["account"]:
+                        account = next((entry for entry in store.handcarry_accounts() if entry[0] == values["account"]), None)
+                        if not account:
+                            raise ValueError("Select an available handcarry account.")
+                        _, account_rate, currency = account
+                    items, fee, total = calculate_handcarry(values["price"], values["quantity"], rate, values["weight"], account_rate, currency)
+                    fee_label = "Handcarry charge"
+                def rupiah(number):
+                    return f"Rp{number:,}".replace(",", ".")
+                note = "<p>Shipping is not included.</p>" if mode == "warehouse" else "<p>No per-item jastip fee is included.</p>"
+                result = f"<section aria-live='polite'><h2>Estimated total: {rupiah(total)}</h2><p>Item cost: {rupiah(items)} · {fee_label}: {rupiah(fee)} · Rate: Rp{html.escape(rate)} per ¥1</p>{note}</section>"
             except ValueError as exc:
                 error = f"<p role='alert'>{html.escape(str(exc))}</p>"
-        content = ("<span class='eyebrow'>Pricing</span><h1>Jastip calculator</h1>"
-                   "<p class='intro'>Estimate an order in rupiah using your current JPY exchange rate. Shipping is not included.</p>"
-                   + error + "<h2>Estimate an item</h2><form method='post'><input type='hidden' name='action' value='calculate'>"
-                   + f"<label>Item price (JPY) <input name='price' type='number' min='0' step='1' value='{html.escape(price, quote=True)}' required></label>"
-                   + f"<label>Quantity <input name='quantity' type='number' min='1' max='10000' step='1' value='{html.escape(quantity, quote=True)}' required></label>"
-                   + "<p>Order fee: Rp15.000 per item</p><button>Calculate estimate</button></form>" + result)
-        return page(content, title="Jastip calculator", active="calculator")
+        if mode not in ("warehouse", "handcarry") or public:
+            mode = "warehouse"
+        def esc(value):
+            return html.escape(str(value), quote=True)
+        def selected(key, value):
+            return " selected" if values[key] == value else ""
+        tabs = "" if public else (f"<nav class='order-tabs' aria-label='Calculator type'><a href='/admin/calculator?mode=warehouse'{' aria-current=page' if mode == 'warehouse' else ''}>Warehouse</a><a href='/admin/calculator?mode=handcarry'{' aria-current=page' if mode == 'handcarry' else ''}>Handcarry</a></nav>")
+        fields = (f"<input type='hidden' name='mode' value='{mode}'><label>Item price (JPY) <input name='price' type='number' min='0' step='1' value='{esc(values['price'])}' required></label>"
+                  f"<label>Quantity <input name='quantity' type='number' min='1' max='10000' step='1' value='{esc(values['quantity'])}' required></label>")
+        if mode == "warehouse":
+            fields += f"<label>Shop type <select name='shop_type'><option value='mercari'{selected('shop_type', 'mercari')}>Mercari · Rp8,000 per item</option><option value='non_mercari'{selected('shop_type', 'non_mercari')}>Non-Mercari · Rp15,000 per item</option></select></label>"
+        else:
+            accounts = "".join(f"<option value='{esc(name)}'{selected('account', name)}>{esc(name)} · {esc(currency)} {esc(account_rate)} / kg</option>" for name, account_rate, currency in store.handcarry_accounts())
+            fields += (f"<label>Total weight (grams) <input name='weight' type='number' min='0.0001' step='any' value='{esc(values['weight'])}' required></label>"
+                       f"<label>Handcarry account <select name='account'><option value=''>Enter a one-off rate</option>{accounts}</select></label>"
+                       f"<label>One-off rate per kg <input name='account_rate' type='number' min='0.0001' step='any' value='{esc(values['account_rate'])}'></label>"
+                       f"<label>One-off rate currency <select name='currency'><option value='IDR'{selected('currency', 'IDR')}>IDR</option><option value='JPY'{selected('currency', 'JPY')}>JPY</option></select></label>"
+                       "<p>When an account is selected, its saved rate is used. <a href='/admin/handcarry-accounts'>Manage accounts</a></p>")
+        title = "Warehouse estimate" if public else "Jastip calculator"
+        content = f"<h1>{title}</h1><p class='intro'>Estimate your order in rupiah using the saved exchange rate.</p>{tabs}{error}<form method='post'>{fields}<button>Calculate estimate</button></form>{result}"
+        if public:
+            content += "<p><a href='/'>Back to home</a></p>"
+        return page(content, title=title, active="calculator", public=public)
+
+    async def calculator(request: Request):
+        return await estimate(request, False)
+
+    async def public_calculator(request: Request):
+        return await estimate(request, True)
+
+    async def handcarry_accounts(request: Request):
+        if not valid(request):
+            return RedirectResponse("/login", status_code=303)
+        error = ""
+        if request.method == "POST":
+            if not csrf(request):
+                return HTMLResponse("Invalid request", status_code=403)
+            try:
+                form = await get_form(request)
+                store.set_handcarry_account(form.get("name", [""])[0], form.get("rate", [""])[0], form.get("currency", [""])[0])
+                return RedirectResponse("/admin/handcarry-accounts?saved=1", status_code=303)
+            except ValueError as exc:
+                error = f"<p role='alert'>{html.escape(str(exc))}</p>"
+        def esc(value):
+            return html.escape(str(value), quote=True)
+        records = "".join(f"<li>{esc(name)}: {esc(currency)} {esc(rate)} per kg</li>" for name, rate, currency in store.handcarry_accounts())
+        saved = "<p role='status'>Account rate saved.</p>" if request.query_params.get("saved") == "1" else ""
+        content = ("<h1>Handcarry accounts</h1><p>Add an account or enter its name again to update its rate.</p>" + saved + error
+                   + "<form method='post'><label>Account name <input name='name' maxlength='100' required></label><label>Rate per kg <input name='rate' type='number' min='0.0001' step='any' required></label><label>Currency <select name='currency'><option value='IDR'>IDR</option><option value='JPY'>JPY</option></select></label><button>Save account rate</button></form>"
+                   + (f"<h2>Saved accounts</h2><ul>{records}</ul>" if records else "<p>No accounts saved yet.</p>") + "<p><a href='/admin/calculator?mode=handcarry'>Back to handcarry calculator</a></p>")
+        return page(content, title="Handcarry accounts", active="calculator")
 
     async def exchange_rate(request: Request):
         if not valid(request):
@@ -479,7 +534,7 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
         response.delete_cookie("admin_session", secure=secure, httponly=True, samesite="strict")
         return response
 
-    return Starlette(routes=[Route("/", public), Route("/login", login, methods=["GET", "POST"]), Route("/admin", admin), Route("/admin/shops", shops, methods=["GET", "POST"]), Route("/admin/calculator", calculator, methods=["GET", "POST"]), Route("/admin/rate", exchange_rate, methods=["GET", "POST"]), Route("/admin/intake", intake, methods=["GET", "POST"]), Route("/admin/import", import_csv, methods=["GET", "POST"]), Route("/admin/confirm", confirm, methods=["POST"]), Route("/admin/orders", orders, methods=["GET", "POST"]), Route("/logout", logout, methods=["POST"])])
+    return Starlette(routes=[Route("/", public), Route("/login", login, methods=["GET", "POST"]), Route("/calculator", public_calculator, methods=["GET", "POST"]), Route("/admin/handcarry-accounts", handcarry_accounts, methods=["GET", "POST"]), Route("/admin", admin), Route("/admin/shops", shops, methods=["GET", "POST"]), Route("/admin/calculator", calculator, methods=["GET", "POST"]), Route("/admin/rate", exchange_rate, methods=["GET", "POST"]), Route("/admin/intake", intake, methods=["GET", "POST"]), Route("/admin/import", import_csv, methods=["GET", "POST"]), Route("/admin/confirm", confirm, methods=["POST"]), Route("/admin/orders", orders, methods=["GET", "POST"]), Route("/logout", logout, methods=["POST"])])
 
 
 def app_factory() -> Starlette:

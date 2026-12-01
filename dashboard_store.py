@@ -30,6 +30,7 @@ class DashboardStore:
                 CREATE TABLE IF NOT EXISTS dashboard_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS csv_import_batches (fingerprint TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS shop_domains (domain TEXT PRIMARY KEY COLLATE NOCASE, shop TEXT NOT NULL REFERENCES shops(name));
+                CREATE TABLE IF NOT EXISTS handcarry_accounts (name TEXT PRIMARY KEY COLLATE NOCASE, rate TEXT NOT NULL, currency TEXT NOT NULL);
             """)
             columns = {row[1] for row in db.execute("PRAGMA table_info(imported_orders)")}
             if "current_status" not in columns:
@@ -93,6 +94,19 @@ class DashboardStore:
         with self.connect() as db:
             row = db.execute("SELECT value FROM dashboard_settings WHERE key = 'jpy_idr_rate'").fetchone()
             return row[0] if row else None
+
+    def handcarry_accounts(self):
+        with self.connect() as db:
+            return db.execute("SELECT name, rate, currency FROM handcarry_accounts ORDER BY name COLLATE NOCASE").fetchall()
+
+    def set_handcarry_account(self, name, rate, currency):
+        from pricing import parse_rate
+        name = name.strip()
+        if not name or len(name) > 100 or currency not in ("IDR", "JPY"):
+            raise ValueError("Enter an account name and choose IDR or JPY.")
+        rate = str(parse_rate(rate, maximum=1000000000))
+        with self.connect() as db:
+            db.execute("INSERT INTO handcarry_accounts VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET rate=excluded.rate, currency=excluded.currency", (name, rate, currency))
 
     def set_exchange_rate(self, rate):
         from pricing import parse_rate

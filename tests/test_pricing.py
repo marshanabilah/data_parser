@@ -1,6 +1,19 @@
 import pytest
 
-from pricing import calculate, parse_rate
+from pricing import calculate, calculate_handcarry, parse_rate
+
+
+def test_warehouse_mercari_and_handcarry():
+    assert calculate('1000', '2', '110', 'mercari') == (220000, 16000, 236000)
+    assert calculate_handcarry('1000', '1', '110', '500', '200000', 'IDR') == (110000, 100000, 210000)
+    assert calculate_handcarry('1000', '1', '110', '500', '2000', 'JPY') == (110000, 110000, 220000)
+    assert calculate_handcarry('1000', '2', '110', '250.5', '2000000', 'IDR') == (220000, 501000, 721000)
+
+
+@pytest.mark.parametrize('weight,rate,currency', [('0', '1000', 'IDR'), ('NaN', '1000', 'IDR'), ('500', '-1', 'IDR'), ('500', '1000', 'USD')])
+def test_handcarry_rejects_invalid_inputs(weight, rate, currency):
+    with pytest.raises(ValueError):
+        calculate_handcarry('1000', '1', '110', weight, rate, currency)
 
 
 def test_calculate_per_item_fee_and_quantity():

@@ -312,3 +312,23 @@ def test_admin_calculator_rate_persists_and_requires_login(client):
     assert "value='110'" in reopened.get("/admin/rate").text
     assert browser.post("/admin/rate", data={"rate": "-1"}, headers=headers).status_code == 200
     assert "Rp110 / ¥1" in browser.get("/admin").text
+
+
+def test_public_warehouse_and_saved_handcarry_account(client):
+    browser, path, credential = client
+    headers = {"origin": "http://testserver"}
+    assert browser.get('/calculator').status_code == 200
+    assert browser.get('/admin/handcarry-accounts', follow_redirects=False).status_code == 303
+    browser.post('/login', data={'password': 'correct horse'}, headers=headers)
+    browser.post('/admin/rate', data={'rate': '110'}, headers=headers)
+    public = browser.post('/calculator', data={'price': '1000', 'quantity': '2', 'shop_type': 'mercari'}, headers=headers)
+    assert 'Rp236.000' in public.text
+    browser.post('/admin/handcarry-accounts', data={'name': 'Carrier', 'rate': '2000', 'currency': 'JPY'}, headers=headers)
+    result = browser.post('/admin/calculator', data={'action': 'calculate', 'mode': 'handcarry', 'price': '1000', 'quantity': '1', 'weight': '500', 'account': 'Carrier'}, headers=headers)
+    assert 'Rp220.000' in result.text
+    reopened = TestClient(create_app(path, credential, 's' * 32, secure=False))
+    anonymous = reopened.post('/calculator', data={'mode': 'handcarry', 'price': '1000', 'quantity': '2', 'shop_type': 'mercari'}, headers=headers)
+    assert 'Rp236.000' in anonymous.text
+    assert 'Handcarry charge' not in anonymous.text
+    reopened.post('/login', data={'password': 'correct horse'}, headers=headers)
+    assert 'Carrier' in reopened.get('/admin/handcarry-accounts').text
