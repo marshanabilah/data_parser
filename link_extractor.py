@@ -110,7 +110,10 @@ async def extract_product_metadata(
 
     structured_items, structured_nominal = _json_ld_metadata(soup)
     items = structured_items or _open_graph_title(soup) or _page_title(soup)
-    nominal = _cdjapan_yen_price(soup, url) or structured_nominal or _open_graph_price(soup)
+    if (urlsplit(url).hostname or "").lower() in ("cdjapan.co.jp", "www.cdjapan.co.jp"):
+        nominal = _cdjapan_yen_price(soup)
+    else:
+        nominal = structured_nominal or _open_graph_price(soup)
 
     if not items and item_fallback is not None:
         page_text = _clean_page_text(soup)
@@ -247,11 +250,9 @@ def _declared_size_exceeds(value: str, maximum: int) -> bool:
         return False
 
 
-def _cdjapan_yen_price(soup: BeautifulSoup, url: str) -> Optional[str]:
-    if (urlsplit(url).hostname or "").lower() not in ("cdjapan.co.jp", "www.cdjapan.co.jp"):
-        return None
-    tag = soup.select_one("div.price .price-jp-yen")
-    match = re.fullmatch(r"\s*([0-9,]+)\s*yen\s*", tag.get_text() if tag else "", re.IGNORECASE)
+def _cdjapan_yen_price(soup: BeautifulSoup) -> Optional[str]:
+    tag = soup.select_one("div.price")
+    match = re.search(r"\b([0-9][0-9,]*)\s*yen\s+tax\s+incl\.\s+in\s+japan\b", tag.get_text(" ") if tag else "", re.IGNORECASE)
     return f"JPY {match.group(1)}" if match else None
 
 

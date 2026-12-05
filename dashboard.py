@@ -184,7 +184,7 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
             for item, name, yen, quantity in details:
                 warning = "<p>This link already exists in an order.</p>" if store.has_link(item.link) else ""
                 host = (urlsplit(item.link).hostname or "").lower()
-                price_note = "<p>CDJapan also shows a Japan tax-included price. Check which price applies to your order.</p>" if host in ("cdjapan.co.jp", "www.cdjapan.co.jp") and yen else ""
+                price_note = "<p>CDJapan also shows a tax-excluded price. Check the price that applies to your order.</p>" if host in ("cdjapan.co.jp", "www.cdjapan.co.jp") else ""
                 quantity_note = "<p>Quantity is unclear. Please enter it.</p>" if quantity is None else ""
                 fields += f"<fieldset><legend>Product</legend>{warning}<label>Link <input name='link' value='{esc(item.link)}' readonly></label><label>Name <input name='name' value='{esc(name)}' required></label><label>Price per item (JPY) <input name='price' type='number' min='0' value='{esc(yen)}' required></label>{price_note}<label>Quantity <input name='quantity' type='number' min='1' value='{esc(quantity if quantity is not None else '')}' required></label>{quantity_note}</fieldset>"
             script = "<script>const shop=document.getElementById('preview-shop'); const fee=document.getElementById('preview-shipping'); const initial=shop.value.trim().toLowerCase(); shop.addEventListener('input',()=>{if(shop.value.trim().toLowerCase()!==initial){fee.value='';}});</script>"

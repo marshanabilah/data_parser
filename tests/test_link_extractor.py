@@ -48,10 +48,16 @@ def html_response(html: str) -> httpx.Response:
     return httpx.Response(200, text=html, headers={"content-type": "text/html"})
 
 
-def test_cdjapan_extracts_displayed_yen_instead_of_usd_metadata():
+def test_cdjapan_extracts_tax_included_yen_instead_of_other_prices():
     html = '<div class="price"><meta itemprop="priceCurrency" content="USD"><span itemprop="price" content="22.06" class="price-jp-yen">3545yen</span><span>(3900yen Tax incl. in Japan)</span></div>'
     result = run_extract(lambda request: html_response(html), url='https://www.cdjapan.co.jp/product/ESCL-6302')
-    assert result.nominal == 'JPY 3545'
+    assert result.nominal == 'JPY 3900'
+
+
+def test_cdjapan_does_not_guess_tax_included_price_when_missing():
+    html = '<div class="price"><span class="price-jp-yen">3545yen</span></div>'
+    result = run_extract(lambda request: html_response(html), url='https://www.cdjapan.co.jp/product/ESCL-6302')
+    assert result.nominal is None
 
 
 def test_json_ld_has_priority_and_preserves_currency_text():

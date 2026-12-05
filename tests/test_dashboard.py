@@ -103,14 +103,14 @@ def test_intake_preview_uses_detected_quantity_and_yen_price(client, monkeypatch
     link = 'https://www.cdjapan.co.jp/product/ESCL-6302'
     monkeypatch.setattr(dashboard, 'parse_dashboard_order', lambda *args, **kwargs: ('CDJapan', (SubmittedLink(dn_line='Bela', link=link),)))
     async def extract(_self, _link):
-        return ExtractedProduct(items='Album', nominal='JPY 3545')
+        return ExtractedProduct(items='Album', nominal='JPY 3900')
     monkeypatch.setattr(dashboard.PublicProductExtractor, 'extract', extract)
     headers = {'origin': 'http://testserver'}
     browser.post('/login', data={'password': 'correct horse'}, headers=headers)
     preview = browser.post('/admin/intake', data={'line_name': 'Bela', 'message': link + ' 2pcs'}, headers=headers)
-    assert "name='price' type='number' min='0' value='3545'" in preview.text
+    assert "name='price' type='number' min='0' value='3900'" in preview.text
     assert "name='quantity' type='number' min='1' value='2'" in preview.text
-    assert 'tax-included' in preview.text
+    assert 'tax-excluded' in preview.text
 
 
 def test_quantity_text_is_not_used_as_product_name(client, monkeypatch):
