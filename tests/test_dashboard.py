@@ -113,6 +113,23 @@ def test_intake_preview_uses_detected_quantity_and_yen_price(client, monkeypatch
     assert 'tax-included' in preview.text
 
 
+def test_quantity_text_is_not_used_as_product_name(client, monkeypatch):
+    from models import ExtractedProduct, SubmittedLink
+    import dashboard
+    browser, _, _ = client
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'test-key')
+    link = 'https://www.cdjapan.co.jp/product/ESCL-6302'
+    monkeypatch.setattr(dashboard, 'parse_dashboard_order', lambda *args, **kwargs: ('CDJapan', (SubmittedLink(dn_line='Bela', link=link, items_override='3pcs'),)))
+    async def extract(_self, _link):
+        return ExtractedProduct(items='SUIATSU Album', nominal='JPY 3545')
+    monkeypatch.setattr(dashboard.PublicProductExtractor, 'extract', extract)
+    headers = {'origin': 'http://testserver'}
+    browser.post('/login', data={'password': 'correct horse'}, headers=headers)
+    preview = browser.post('/admin/intake', data={'line_name': 'Bela', 'message': link + ' 3pcs'}, headers=headers)
+    assert "name='name' value='SUIATSU Album'" in preview.text
+    assert "name='quantity' type='number' min='1' value='3'" in preview.text
+
+
 def test_mercari_preview_defaults_to_one_even_if_text_mentions_quantity(client, monkeypatch):
     from models import ExtractedProduct, SubmittedLink
     import dashboard

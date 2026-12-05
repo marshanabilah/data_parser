@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import html
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -161,15 +162,17 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                     host = (urlsplit(item.link).hostname or "").lower()
                     if (shop or "").casefold() == "mercari" or host == "mercari.com" or host.endswith(".mercari.com"):
                         quantity = 1
+                    override = item.items_override
+                    if override and re.fullmatch(r"\s*\d+\s*(?:pcs?|pieces?)\s*", override, re.IGNORECASE):
+                        override = None
                     try:
                         result = await extractor.extract(item.link)
-                        name, price = item.items_override or result.items or "", item.nominal_override or result.nominal or ""
+                        name, price = override or result.items or "", item.nominal_override or result.nominal or ""
                     except UnsafeUrlError:
                         raise ValueError("A link is not a safe public HTTPS page")
                     except ProductFetchError:
-                        name, price = item.items_override or "", item.nominal_override or ""
+                        name, price = override or "", item.nominal_override or ""
                     # Only unambiguous whole-yen amounts are suggested for confirmation.
-                    import re
                     match = re.fullmatch(r"\s*(?:¥|￥|JPY\s*)?([0-9,]+)(?:\s*円)?\s*", price, re.IGNORECASE)
                     yen = match.group(1).replace(",", "") if match else ""
                     details.append((item, name, yen, quantity))
