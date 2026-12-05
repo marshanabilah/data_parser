@@ -95,6 +95,24 @@ def test_intake_parses_preview_and_requires_price(client, monkeypatch):
     assert browser.post("/admin/confirm", data=bad, headers={"origin": "http://testserver"}).status_code == 400
 
 
+def test_intake_preview_uses_detected_quantity_and_yen_price(client, monkeypatch):
+    from models import ExtractedProduct, SubmittedLink
+    import dashboard
+    browser, _, _ = client
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    link = 'https://www.cdjapan.co.jp/product/ESCL-6302'
+    monkeypatch.setattr(dashboard, 'parse_dashboard_order', lambda *args, **kwargs: ('CDJapan', (SubmittedLink(dn_line='Bela', link=link),)))
+    async def extract(_self, _link):
+        return ExtractedProduct(items='Album', nominal='JPY 3545')
+    monkeypatch.setattr(dashboard.PublicProductExtractor, 'extract', extract)
+    headers = {'origin': 'http://testserver'}
+    browser.post('/login', data={'password': 'correct horse'}, headers=headers)
+    preview = browser.post('/admin/intake', data={'line_name': 'Bela', 'message': link + ' 2pcs'}, headers=headers)
+    assert "name='price' type='number' min='0' value='3545'" in preview.text
+    assert "name='quantity' type='number' min='1' value='2'" in preview.text
+    assert 'tax-included' in preview.text
+
+
 def test_new_shop_is_saved_with_confirmed_order(client):
     browser, _, _ = client
     browser.post("/login", data={"password": "correct horse"}, headers={"origin": "http://testserver"})

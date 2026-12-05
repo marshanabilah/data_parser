@@ -23,7 +23,7 @@ from starlette.routing import Route
 from dashboard_store import DashboardStore, valid_jpy
 from dashboard_env import load_dashboard_env
 from dashboard_orders import OrderRecord, ProductLine, STATUSES
-from dashboard_parser import parse_dashboard_order
+from dashboard_parser import parse_dashboard_order, quantities_from_message
 from dashboard_ui import page as render_page
 from link_extractor import PublicProductExtractor, ProductFetchError, UnsafeUrlError
 from order_parser import OrderParseError
@@ -156,7 +156,8 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
             async with httpx.AsyncClient(trust_env=False) as client:
                 extractor = PublicProductExtractor(client)
                 details = []
-                for item in parsed:
+                quantities = quantities_from_message(message)
+                for item, quantity in zip(parsed, quantities):
                     try:
                         result = await extractor.extract(item.link)
                         name, price = item.items_override or result.items or "", item.nominal_override or result.nominal or ""
@@ -168,15 +169,18 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                     import re
                     match = re.fullmatch(r"\s*(?:¥|￥|JPY\s*)?([0-9,]+)(?:\s*円)?\s*", price, re.IGNORECASE)
                     yen = match.group(1).replace(",", "") if match else ""
-                    details.append((item, name, yen))
+                    details.append((item, name, yen, quantity))
             def esc(value):
                 return html.escape(str(value), quote=True)
             fields = f"<input type='hidden' name='token' value='{secrets.token_urlsafe(32)}'><input type='hidden' name='suggested_shop' value='{esc(shop or '')}'><label>LINE name <input name='line_name' value='{esc(line_name)}' required></label><label>Shop (check the detected name) <input id='preview-shop' name='shop' value='{esc(shop or '')}' maxlength='100' required></label><label>For a new shop, links per order <select name='allows_multiple'><option value='0'>One link</option><option value='1'>Multiple links</option></select></label><p>Existing shops use their saved link rule. For a new shop, the selected rule will be saved with this order.</p><label>Order date <input type='date' name='order_date' value='{datetime.now(ZoneInfo('Asia/Jakarta')).date()}' required></label>"
             fee = "" if not settings or settings[2] is None else str(settings[2])
             fields += f"<input type='hidden' name='suggested_fee' value='{fee}'><label>Shipping per record (JPY) <input id='preview-shipping' name='shipping' type='number' min='0' value='{fee}'></label><label class='remember-domain'><input type='checkbox' name='shipping_verified' value='yes'> If I changed the shop, I have checked the shipping fee.</label>"
-            for item, name, yen in details:
+            for item, name, yen, quantity in details:
                 warning = "<p>This link already exists in an order.</p>" if store.has_link(item.link) else ""
-                fields += f"<fieldset><legend>Product</legend>{warning}<label>Link <input name='link' value='{esc(item.link)}' readonly></label><label>Name <input name='name' value='{esc(name)}' required></label><label>Price (JPY) <input name='price' type='number' min='0' value='{esc(yen)}' required></label><label>Quantity <input name='quantity' type='number' min='1' value='1' required></label></fieldset>"
+                host = (urlsplit(item.link).hostname or "").lower()
+                price_note = "<p>CDJapan also shows a Japan tax-included price. Check which price applies to your order.</p>" if host in ("cdjapan.co.jp", "www.cdjapan.co.jp") and yen else ""
+                quantity_note = "<p>Quantity is unclear. Please enter it.</p>" if quantity is None else ""
+                fields += f"<fieldset><legend>Product</legend>{warning}<label>Link <input name='link' value='{esc(item.link)}' readonly></label><label>Name <input name='name' value='{esc(name)}' required></label><label>Price per item (JPY) <input name='price' type='number' min='0' value='{esc(yen)}' required></label>{price_note}<label>Quantity <input name='quantity' type='number' min='1' value='{esc(quantity if quantity is not None else '')}' required></label>{quantity_note}</fieldset>"
             script = "<script>const shop=document.getElementById('preview-shop'); const fee=document.getElementById('preview-shipping'); const initial=shop.value.trim().toLowerCase(); shop.addEventListener('input',()=>{if(shop.value.trim().toLowerCase()!==initial){fee.value='';}});</script>"
             return page("<span class='eyebrow'>Almost there</span><h1>Review your order.</h1><p class='intro'>Check the details before saving.</p><form method='post' action='/admin/confirm'>" + fields + "<button>Confirm and save</button></form><a href='/admin/intake'>Cancel</a>" + script, title="Review order", active="intake")
         except (ValueError, OrderParseError) as exc:

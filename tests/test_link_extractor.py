@@ -48,6 +48,12 @@ def html_response(html: str) -> httpx.Response:
     return httpx.Response(200, text=html, headers={"content-type": "text/html"})
 
 
+def test_cdjapan_extracts_displayed_yen_instead_of_usd_metadata():
+    html = '<div class="price"><meta itemprop="priceCurrency" content="USD"><span itemprop="price" content="22.06" class="price-jp-yen">3545yen</span><span>(3900yen Tax incl. in Japan)</span></div>'
+    result = run_extract(lambda request: html_response(html), url='https://www.cdjapan.co.jp/product/ESCL-6302')
+    assert result.nominal == 'JPY 3545'
+
+
 def test_json_ld_has_priority_and_preserves_currency_text():
     payload = {
         "@context": "https://schema.org",
