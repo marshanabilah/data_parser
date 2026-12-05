@@ -37,6 +37,9 @@ class DashboardStore:
                 db.execute("ALTER TABLE imported_orders ADD COLUMN current_status TEXT")
             if "assumed_year" not in columns:
                 db.execute("ALTER TABLE imported_orders ADD COLUMN assumed_year INTEGER")
+            for table in ("imported_orders", "dashboard_orders"):
+                if "deleted" not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
             db.executemany("INSERT OR IGNORE INTO shops VALUES (?, ?, NULL)", DEFAULT_SHOPS.items())
             if not db.execute("SELECT 1 FROM dashboard_settings WHERE key = 'shop_domains_initialized'").fetchone():
                 db.executemany("INSERT OR IGNORE INTO shop_domains VALUES (?, ?)", DEFAULT_DOMAINS.items())
@@ -195,7 +198,7 @@ class DashboardStore:
 
     def imported(self, query=""):
         with self.connect() as db:
-            rows = db.execute("SELECT id, original_json, shop, nominal, current_status, assumed_year FROM imported_orders ORDER BY id DESC").fetchall()
+            rows = db.execute("SELECT id, original_json, shop, nominal, current_status, assumed_year FROM imported_orders WHERE deleted = 0 ORDER BY id DESC").fetchall()
         result = []
         for order_id, raw, shop, nominal, current_status, assumed_year in rows:
             row = json.loads(raw)
@@ -211,7 +214,7 @@ class DashboardStore:
         if status and status not in STATUSES:
             raise ValueError("Invalid status")
         with self.connect() as db:
-            record = db.execute("SELECT original_json, nominal, shop FROM imported_orders WHERE id = ?", (order_id,)).fetchone()
+            record = db.execute("SELECT original_json, nominal, shop FROM imported_orders WHERE id = ? AND deleted = 0", (order_id,)).fetchone()
             if not record:
                 return False
             if nominal.strip() != record[1].strip() and nominal.strip() and not valid_jpy(nominal):
@@ -246,7 +249,14 @@ class DashboardStore:
 
     def search(self, query: str = ""):
         with self.connect() as db:
-            return db.execute("SELECT id, order_date, line_name, dn_line, shop, shipping_jpy, status FROM dashboard_orders WHERE CAST(id AS TEXT) = ? OR instr(lower(line_name), lower(?)) > 0 OR instr(lower(dn_line), lower(?)) > 0 ORDER BY id DESC", (query, query, query)).fetchall()
+            return db.execute("SELECT id, order_date, line_name, dn_line, shop, shipping_jpy, status FROM dashboard_orders WHERE deleted = 0 AND (CAST(id AS TEXT) = ? OR instr(lower(line_name), lower(?)) > 0 OR instr(lower(dn_line), lower(?)) > 0) ORDER BY id DESC", (query, query, query)).fetchall()
+
+    def delete_order(self, order_id, kind):
+        if kind not in ("native", "imported"):
+            raise ValueError("Invalid order type")
+        table = "imported_orders" if kind == "imported" else "dashboard_orders"
+        with self.connect() as db:
+            return db.execute(f"UPDATE {table} SET deleted = 1 WHERE id = ? AND deleted = 0", (order_id,)).rowcount == 1
 
     def products(self, order_id: int):
         with self.connect() as db:
@@ -254,13 +264,13 @@ class DashboardStore:
 
     def has_link(self, link: str) -> bool:
         with self.connect() as db:
-            if db.execute("SELECT 1 FROM dashboard_products WHERE link = ? LIMIT 1", (link,)).fetchone():
+            if db.execute("SELECT 1 FROM dashboard_products p JOIN dashboard_orders o ON o.id = p.order_id WHERE p.link = ? AND o.deleted = 0 LIMIT 1", (link,)).fetchone():
                 return True
-            rows = db.execute("SELECT original_json FROM imported_orders").fetchall()
+            rows = db.execute("SELECT original_json FROM imported_orders WHERE deleted = 0").fetchall()
         return any(link in extract_product_urls(json.loads(row[0]).get("Link", "")) for row in rows)
 
     def set_status(self, order_id: int, status: str):
         if status not in STATUSES:
             raise ValueError("Invalid status")
         with self.connect() as db:
-            return db.execute("UPDATE dashboard_orders SET status = ? WHERE id = ?", (status, order_id)).rowcount == 1
+            return db.execute("UPDATE dashboard_orders SET status = ? WHERE id = ? AND deleted = 0", (status, order_id)).rowcount == 1

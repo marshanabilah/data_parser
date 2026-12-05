@@ -113,6 +113,44 @@ def test_intake_preview_uses_detected_quantity_and_yen_price(client, monkeypatch
     assert 'tax-included' in preview.text
 
 
+def test_mercari_preview_defaults_to_one_even_if_text_mentions_quantity(client, monkeypatch):
+    from models import ExtractedProduct, SubmittedLink
+    import dashboard
+    browser, _, _ = client
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'test-key')
+    link = 'https://jp.mercari.com/item/a'
+    monkeypatch.setattr(dashboard, 'parse_dashboard_order', lambda *args, **kwargs: ('Mercari', (SubmittedLink(dn_line='Bela', link=link),)))
+    async def extract(_self, _link):
+        return ExtractedProduct(items='Album', nominal='JPY 500')
+    monkeypatch.setattr(dashboard.PublicProductExtractor, 'extract', extract)
+    headers = {'origin': 'http://testserver'}
+    browser.post('/login', data={'password': 'correct horse'}, headers=headers)
+    preview = browser.post('/admin/intake', data={'line_name': 'Bela', 'message': link + ' 2pcs'}, headers=headers)
+    assert "name='quantity' type='number' min='1' value='1'" in preview.text
+
+
+def test_admin_can_delete_native_and_imported_orders_without_reusing_ids(client):
+    browser, path, _ = client
+    headers = {'origin': 'http://testserver'}
+    browser.post('/login', data={'password': 'correct horse'}, headers=headers)
+    csv_text = 'Date,Order No.,DN Line,Items,Link,Nominal,Arrived Date,Status,Box\n26/2,77,Bela,Imported,https://example.com/a,600,,Ordered,\n'
+    browser.post('/admin/import', data={'csv': csv_text, 'confirm': 'yes'}, headers=headers)
+    payload = {'token': 'to-delete', 'shop': 'Mercari', 'line_name': 'Bela', 'order_date': '2026-11-26', 'shipping': '', 'link': 'https://example.com/b', 'name': 'Native', 'price': '500', 'quantity': '1'}
+    browser.post('/admin/confirm', data=payload, headers=headers)
+    assert 'Delete order' in browser.get('/admin/orders').text
+    assert browser.post('/admin/orders', data={'action': 'delete', 'kind': 'imported', 'id': '77'}, headers={'origin': 'https://evil.example'}).status_code == 403
+    for kind, item_id in [('imported', 77), ('native', 78)]:
+        result = browser.post('/admin/orders', data={'action': 'delete', 'kind': kind, 'id': str(item_id)}, headers=headers)
+        assert 'Order deleted' in result.text
+    page = browser.get('/admin/orders').text
+    assert 'Imported' not in page and 'Native' not in page
+    with sqlite3.connect(path) as db:
+        assert db.execute('select count(*) from imported_orders where id = 77').fetchone()[0] == 1
+        assert db.execute('select count(*) from dashboard_orders where id = 78').fetchone()[0] == 1
+    payload['token'] = 'next'
+    assert 'Item IDs: 79' in browser.post('/admin/confirm', data=payload, headers=headers).text
+
+
 def test_new_shop_is_saved_with_confirmed_order(client):
     browser, _, _ = client
     browser.post("/login", data={"password": "correct horse"}, headers={"origin": "http://testserver"})

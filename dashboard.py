@@ -158,6 +158,9 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                 details = []
                 quantities = quantities_from_message(message)
                 for item, quantity in zip(parsed, quantities):
+                    host = (urlsplit(item.link).hostname or "").lower()
+                    if (shop or "").casefold() == "mercari" or host == "mercari.com" or host.endswith(".mercari.com"):
+                        quantity = 1
                     try:
                         result = await extractor.extract(item.link)
                         name, price = item.items_override or result.items or "", item.nominal_override or result.nominal or ""
@@ -387,7 +390,9 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                 return HTMLResponse("Invalid request", status_code=403)
             try:
                 form = await get_form(request)
-                if form.get("kind", [""])[0] == "imported":
+                if form.get("action", [""])[0] == "delete":
+                    updated = store.delete_order(int(form["id"][0]), form.get("kind", [""])[0])
+                elif form.get("kind", [""])[0] == "imported":
                     updated = store.update_imported(int(form["id"][0]), form["shop"][0], form["nominal"][0], new_rule=form.get("new_rule", [""])[0], remember_domain=form.get("remember_domain", [""])[0] == "yes", status=form.get("status", [""])[0])
                 else:
                     updated = store.set_status(int(form["id"][0]), form["status"][0])
@@ -400,7 +405,7 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                 except ValueError:
                     pass
             else:
-                params = {"saved": "1"}
+                params = {"deleted": "1"} if form.get("action", [""])[0] == "delete" else {"saved": "1"}
                 if form.get("view", [""])[0] == "review":
                     params["view"] = "review"
                 if form.get("q", [""])[0].strip():
@@ -432,6 +437,8 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
         def esc(value):
             return html.escape(str(value), quote=True)
         view_fields = f"<input type='hidden' name='view' value='{'review' if review_only else 'all'}'><input type='hidden' name='q' value='{esc(query)}'>" + "".join(f"<input type='hidden' name='{key}' value='{esc(value)}'>" for key, value in filters.items())
+        def delete_form(order_id, kind):
+            return f"<form method='post' class='delete-order' onsubmit='return confirm(&quot;Delete this order?&quot;)'>{view_fields}<input type='hidden' name='action' value='delete'><input type='hidden' name='kind' value='{kind}'><input type='hidden' name='id' value='{order_id}'><button type='submit'>Delete order</button></form>"
         def matches(shop, status, missing_price, order_date):
             return (not filter_error
                     and (not filters["filter_shop"] or (filters["filter_shop"] == "__unknown__" and shop.strip().casefold() not in known_shops) or shop.casefold() == filters["filter_shop"].casefold())
@@ -447,7 +454,7 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                 link_markup = "".join(f"<div>{product_link(link)}</div>" for _, link, _, _ in products) or "—"
                 summary = products[0][0] + (f" + {len(products) - 1} more" if len(products) > 1 else "") if products else "No product"
                 options = "".join(f"<option{' selected' if state == status else ''}>{esc(state)}</option>" for state in STATUSES)
-                details = f"<button type='button' class='open-order' data-dialog='order-{order_id}'>Details &amp; update</button><dialog id='order-{order_id}' aria-labelledby='title-{order_id}'><div class='dialog-heading'><h2 id='title-{order_id}'>Item #{order_id}</h2><button type='button' class='close-order' aria-label='Close'>×</button></div><div class='order-details'><p>Shop: {esc(shop)} · Shipping: {esc(shipping if shipping is not None else 'not set')} JPY</p><ul>{lines}</ul><form method='post'>{view_fields}<input type='hidden' name='id' value='{order_id}'><label>Status <select name='status'>{options}</select></label><button>Update status</button></form></div></dialog>"
+                details = f"<button type='button' class='open-order' data-dialog='order-{order_id}'>Details &amp; update</button><dialog id='order-{order_id}' aria-labelledby='title-{order_id}'><div class='dialog-heading'><h2 id='title-{order_id}'>Item #{order_id}</h2><button type='button' class='close-order' aria-label='Close'>×</button></div><div class='order-details'><p>Shop: {esc(shop)} · Shipping: {esc(shipping if shipping is not None else 'not set')} JPY</p><ul>{lines}</ul><form method='post'>{view_fields}<input type='hidden' name='id' value='{order_id}'><label>Status <select name='status'>{options}</select></label><button>Update status</button></form>{delete_form(order_id, 'native')}</div></dialog>"
                 result.append((order_id, f"<tr><td>#{order_id}</td><td>{esc(order_date)}</td><td>{esc(name)}</td><td>{esc(summary)}</td><td class='link-cell'>{link_markup}</td><td>{esc(status)}</td><td>{details}</td></tr>"))
         for order_id, row, shop, nominal in store.imported(query):
             needs_review = shop.strip().casefold() not in known_shops
@@ -475,6 +482,7 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
             multiple_selected = " selected" if rule == "1" else ""
             error_markup = f"<p role='alert'>{esc(save_error)}</p>" if failed else ""
             order_form = f"<button type='button' class='open-order' data-dialog='order-{order_id}'>Details &amp; review</button><dialog id='order-{order_id}' aria-labelledby='title-{order_id}'><div class='dialog-heading'><h2 id='title-{order_id}'>Item #{order_id}</h2><button type='button' class='close-order' aria-label='Close'>×</button></div><div class='order-details'>{error_markup}<details class='original-values'><summary>View original sheet details</summary><dl class='sheet-values'>{details}</dl></details>{price_note}<form method='post'>{view_fields}<input type='hidden' name='kind' value='imported'><input type='hidden' name='id' value='{order_id}'><label>Shop <input name='shop' value='{esc(shop)}' list='known-shops'></label><label>If this shop is new, links per order <select name='new_rule'><option value=''>Choose for a new shop</option><option value='0'{one_selected}>One link</option><option value='1'{multiple_selected}>Multiple links</option></select></label>{remember}<label>Price (JPY) <input name='nominal' value='{esc(nominal)}'></label><label>Status <select name='status'>{status_options}</select></label><button>Save review</button></form></div></dialog>"
+            order_form = order_form.replace('</div></dialog>', delete_form(order_id, 'imported') + '</div></dialog>')
             review_badge = "<span class='review-label'>Needs review</span><br>" if needs_review else ""
             price_flag = "<br><small>Price missing or invalid</small>" if not valid_jpy(nominal) else ""
             result.append((order_id, f"<tr><td>#{order_id}</td><td>{esc(row['Date']) or '—'}</td><td>{esc(row['DN Line'])}</td><td>{esc(row['Items']) or '—'}</td><td class='link-cell'>{product_links(row['Link'])}</td><td>{review_badge}{esc(display_status)}{price_flag}</td><td>{order_form}</td></tr>"))
@@ -500,7 +508,7 @@ def create_app(db_path: str, credential: str, secret: str, secure: bool = True) 
                        f"<div class='filter-actions'><button>Apply filters</button><a href='/admin/orders{'?view=review' if review_only else ''}'>Clear</a></div></form>")
         table = "<div class='orders-table-wrap' role='region' aria-label='Order records' tabindex='0'><table class='orders-table'><thead><tr><th>Item ID</th><th>Date</th><th>LINE name</th><th>Item</th><th>Link</th><th>Status</th><th>Details</th></tr></thead><tbody>" + "".join(row for _, row in result) + "</tbody></table></div>" if result else ""
         shop_options = "".join(f"<option value='{esc(name)}'></option>" for name, _, _ in store.shops())
-        saved_message = "<p class='save-notice' role='status'>Saved successfully. The review count has been updated.</p>" if request.query_params.get("saved") == "1" else ""
+        saved_message = "<p class='save-notice' role='status'>Order deleted.</p>" if request.query_params.get("deleted") == "1" else ("<p class='save-notice' role='status'>Saved successfully. The review count has been updated.</p>" if request.query_params.get("saved") == "1" else "")
         dialog_script = "<script>document.addEventListener('click', function(event) { const open = event.target.closest('[data-dialog]'); if (open) document.getElementById(open.dataset.dialog).showModal(); const close = event.target.closest('.close-order'); if (close) close.closest('dialog').close(); });</script>"
         if save_error and error_id is not None and form.get("kind", [""])[0] == "imported":
             dialog_script += f"<script>const failedDialog = document.getElementById('order-{error_id}'); if (failedDialog) failedDialog.showModal();</script>"
